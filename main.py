@@ -39,12 +39,17 @@ if os.path.exists("static"):
 # MODÈLES
 # ============================================================================
 
+class ChatMessage(BaseModel):
+    role: str
+    content: str
+
 class ChatRequest(BaseModel):
     message: str
     user_id: str = "user_default"
     is_voice: bool = False
     language: str = "fr"
     include_sources: bool = True
+    context: List[ChatMessage] = []  # ✅ Contexte complet de la conversation
 
 class ChatResponse(BaseModel):
     response: str
@@ -220,9 +225,10 @@ FORMATAGE DES RÉPONSES :
 COMPORTEMENT :
 - Si tu as des informations dans ta mémoire, utilise-les EN PRIORITÉ et cite la source
 - Si tu n'as pas l'info, dis-le clairement et aide quand même
-- Pour les messages vocaux : réponse courte et conversationnelle, sans listes ni symboles"""
+- Pour les messages vocaux : réponse courte et conversationnelle, sans listes ni symboles
+- IMPORTANT: Cette conversation a un historique. Utilise-le pour maintenir la cohérence."""
 
-VOICE_PROMPT = """Tu es PMG Jarvis. Réponds de façon naturelle et conversationnelle, comme si tu parlais à voix haute. Phrases courtes. Pas de listes ni symboles. Maximum 3 phrases. En français."""
+VOICE_PROMPT = """Tu es PMG Jarvis. Réponds de façon naturelle et conversationnelle, comme si tu parlais à voix haute. Phrases courtes. Pas de listes ni symboles. Maximum 3 phrases. En français. Utilise l'historique de conversation pour rester cohérent."""
 
 
 async def call_mistral(messages: list, max_tokens: int = 1024) -> str:
@@ -253,6 +259,7 @@ async def root():
     return {"name": "PMG Jarvis API", "version": "3.0.0", "status": "online"}
 
 
+# ✅ ENDPOINT AMÉLIORÉ AVEC CONTEXTE COMPLET
 @app.post("/chat")
 async def chat(request: ChatRequest) -> ChatResponse:
     message_id = str(uuid.uuid4())
@@ -263,10 +270,22 @@ async def chat(request: ChatRequest) -> ChatResponse:
     if memory_context:
         system += f"\n\nMÉMOIRE (utilise ces infos en priorité) :\n{memory_context}"
 
+    # ✅ Construire les messages avec le contexte complet
     messages = [
-        {"role": "system", "content": system},
-        {"role": "user", "content": request.message}
+        {"role": "system", "content": system}
     ]
+    
+    # ✅ Ajouter tout l'historique de la conversation
+    if request.context and len(request.context) > 0:
+        for ctx_msg in request.context:
+            messages.append({
+                "role": ctx_msg.role,
+                "content": ctx_msg.content
+            })
+    
+    # Ajouter le message actuel
+    messages.append({"role": "user", "content": request.message})
+
     response_text = await call_mistral(messages)
 
     save_history(request.user_id, request.message, response_text, request.is_voice)
